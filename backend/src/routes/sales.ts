@@ -28,8 +28,10 @@ router.post('/', (req: Request, res: Response, next: NextFunction) => {
 router.get('/', (req: Request, res: Response) => {
   const limit = req.query.limit ? Number(req.query.limit) : 50;
   const date = req.query.date as string | undefined;
+  const rawPeriod = req.query.period as string | undefined;
+  const period = (rawPeriod === 'today' || rawPeriod === 'week' || rawPeriod === 'month') ? rawPeriod : undefined;
   const payment_type = req.query.payment_type as string | undefined;
-  const sales = getSales({ limit, date, payment_type });
+  const sales = getSales({ limit, date, period, payment_type });
   res.json(sales);
 });
 

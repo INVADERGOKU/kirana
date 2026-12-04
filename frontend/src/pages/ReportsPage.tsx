@@ -20,7 +20,7 @@ export function ReportsPage() {
     try {
       const [rep, salesData] = await Promise.all([
         api.reports.get(p),
-        api.sales.getAll({ limit: p === 'today' ? 50 : 100 }),
+        api.sales.getAll({ period: p, limit: p === 'today' ? 50 : 100 }),
       ]);
       setReport(rep);
       setSales(salesData);

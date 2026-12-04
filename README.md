@@ -64,7 +64,7 @@ cd frontend
 npm install
 npm run dev
 ```
-The frontend starts on `http://localhost:5173` and proxies `/api` requests to `http://localhost:3001`.
+The frontend starts on `https://localhost:5173` (using Vite `basicSsl` for camera barcode scanning) and proxies `/api` requests to `http://localhost:3001`.
 
 ---
 
@@ -78,7 +78,7 @@ The frontend starts on `http://localhost:5173` and proxies `/api` requests to `h
 Run the critical business logic tests (sale stock deduction, purchase stock increase, insufficient stock rollback, profit calculation, dashboard totals):
 ```bash
 cd backend
-npx ts-node --transpile-only --test src/__tests__/businessLogic.test.ts
+npm test
 ```
 
 ---

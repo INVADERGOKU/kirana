@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { getDb } from '../db/connection';
 import { Settings } from '../types';
+import { computeOwnerToken } from './auth';
 
 const router = Router();
 
@@ -58,7 +59,7 @@ router.post('/change-pin', (req: Request, res: Response, next: NextFunction) => 
     }
 
     db.prepare('UPDATE settings SET owner_pin = ? WHERE id = 1').run(new_pin);
-    res.json({ ok: true, message: 'PIN changed successfully.' });
+    res.json({ ok: true, message: 'PIN changed successfully.', token: computeOwnerToken(new_pin) });
   } catch (err) {
     next(err);
   }

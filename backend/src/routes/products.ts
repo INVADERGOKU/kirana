@@ -2,7 +2,8 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import {
   getAllProducts, getProductById, createProduct, updateProduct,
-  deleteProduct, getLowStockProducts, getProductByBarcode, bulkImportProducts
+  deleteProduct, getLowStockProducts, getProductByBarcode, bulkImportProducts,
+  getDefaultLowStockThreshold
 } from '../repositories/productRepository';
 
 const router = Router();
@@ -106,7 +107,7 @@ router.post('/scan-add', async (req: Request, res: Response, next: NextFunction)
       sell_price: 0,
       cost_price: 0,
       stock: 0,
-      low_stock_threshold: 5,
+      low_stock_threshold: getDefaultLowStockThreshold(),
     });
 
     const createdProduct = getProductById(id);
@@ -129,13 +130,13 @@ router.get('/:id', (req: Request, res: Response) => {
 const ProductSchema = z.object({
   name: z.string().min(1, 'Product name is required'),
   category: z.string().default('General'),
-  brand: z.string().optional(),
-  size_variant: z.string().optional(),
-  barcode: z.string().optional(),
+  brand: z.string().nullish(),
+  size_variant: z.string().nullish(),
+  barcode: z.string().nullish(),
   sell_price: z.number({ invalid_type_error: 'Please enter the selling price.' }).min(0),
   cost_price: z.number({ invalid_type_error: 'Please enter the purchase price.' }).min(0),
   stock: z.number().min(0).default(0),
-  low_stock_threshold: z.number().min(0).default(5),
+  low_stock_threshold: z.number().min(0).optional(),
   default_supplier_id: z.number().nullable().optional(),
 });
 
@@ -154,7 +155,10 @@ router.post('/', (req: Request, res: Response, next: NextFunction) => {
 router.put('/:id', (req: Request, res: Response, next: NextFunction) => {
   try {
     const data = ProductSchema.parse(req.body);
-    updateProduct(Number(req.params.id), data);
+    updateProduct(Number(req.params.id), {
+      ...data,
+      low_stock_threshold: data.low_stock_threshold ?? getDefaultLowStockThreshold(),
+    });
     res.json({ ok: true, message: 'Product updated.' });
   } catch (err) {
     next(err);
@@ -180,7 +184,7 @@ router.post('/bulk-import', (req: Request, res: Response, next: NextFunction) =>
         sell_price: z.number().min(0),
         cost_price: z.number().min(0),
         stock: z.number().min(0).default(0),
-        low_stock_threshold: z.number().min(0).default(5),
+        low_stock_threshold: z.number().min(0).optional(),
       }))
     });
     const { products } = BulkSchema.parse(req.body);

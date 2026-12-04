@@ -1,11 +1,24 @@
 import { Product, Supplier, Sale, Purchase, Expense, DashboardData, ReportData, Settings, PaymentType } from '../types';
 
 const BASE = '/api';
+let ownerToken: string | null = null;
+
+export function setOwnerToken(token: string | null) {
+  ownerToken = token;
+}
 
 async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(options.headers as Record<string, string> | undefined),
+  };
+  if (ownerToken) {
+    headers['Authorization'] = `Bearer ${ownerToken}`;
+  }
+
   const res = await fetch(BASE + url, {
-    headers: { 'Content-Type': 'application/json', ...options.headers },
     ...options,
+    headers,
   });
   const data = await res.json();
   if (!res.ok) {
@@ -19,7 +32,7 @@ export const api = {
   products: {
     getAll: () => request<Product[]>('/products'),
     getById: (id: number) => request<Product>(`/products/${id}`),
-    getByBarcode: (barcode: string) => request<Product>(`/products/barcode/${barcode}`),
+    getByBarcode: (barcode: string) => request<Product>(`/products/barcode/${encodeURIComponent(barcode)}`),
     scanAdd: (barcode: string) =>
       request<{ created: boolean; foundOnline: boolean; product: Product }>('/products/scan-add', {
         method: 'POST',
@@ -50,13 +63,18 @@ export const api = {
       request<{ ok: boolean }>(`/suppliers/${supplierId}/products`, {
         method: 'POST', body: JSON.stringify({ product_id: productId }),
       }),
+    unlinkProduct: (supplierId: number, productId: number) =>
+      request<{ ok: boolean }>(`/suppliers/${supplierId}/products/${productId}`, {
+        method: 'DELETE',
+      }),
   },
 
   sales: {
-    getAll: (params?: { limit?: number; date?: string; payment_type?: string }) => {
+    getAll: (params?: { limit?: number; date?: string; period?: 'today' | 'week' | 'month'; payment_type?: string }) => {
       const q = new URLSearchParams();
       if (params?.limit) q.set('limit', String(params.limit));
       if (params?.date) q.set('date', params.date);
+      if (params?.period) q.set('period', params.period);
       if (params?.payment_type) q.set('payment_type', params.payment_type);
       return request<Sale[]>(`/sales?${q}`);
     },
@@ -104,13 +122,22 @@ export const api = {
     update: (data: Partial<Settings>) => request<{ ok: boolean }>('/settings', {
       method: 'PUT', body: JSON.stringify(data),
     }),
-    changePin: (data: { current_pin: string; new_pin: string }) =>
-      request<{ ok: boolean }>('/settings/change-pin', { method: 'POST', body: JSON.stringify(data) }),
+    changePin: async (data: { current_pin: string; new_pin: string }) => {
+      const res = await request<{ ok: boolean; token?: string }>('/settings/change-pin', {
+        method: 'POST', body: JSON.stringify(data),
+      });
+      if (ownerToken && res.token) ownerToken = res.token;
+      return res;
+    },
   },
 
   auth: {
-    verifyPin: (pin: string) => request<{ ok: boolean }>('/auth/pin', {
-      method: 'POST', body: JSON.stringify({ pin }),
-    }),
+    verifyPin: async (pin: string) => {
+      const res = await request<{ ok: boolean; token?: string }>('/auth/pin', {
+        method: 'POST', body: JSON.stringify({ pin }),
+      });
+      if (res.ok && res.token) ownerToken = res.token;
+      return res;
+    },
   },
 };

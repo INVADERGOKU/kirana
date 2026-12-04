@@ -2,7 +2,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { ArrowLeft, Receipt } from 'lucide-react';
 import { Sale } from '../types';
 import { api } from '../services/api';
-import { formatMoney, formatDate, formatTime, getPaymentLabel } from '../utils/helpers';
+import { formatMoney, formatDate, formatTime, getPaymentLabel, parseUtcDate, toLocalDateString } from '../utils/helpers';
 import { LoadingSpinner, EmptyState } from '../components/States';
 import { Modal } from '../components/Modal';
 import { useToast } from '../components/Toast';
@@ -35,20 +35,19 @@ export function SalesHistoryPage({ onNavigate }: SalesHistoryPageProps) {
   useEffect(() => { load(); }, [load]);
 
   const now = new Date();
-  const todayStr = now.toISOString().slice(0, 10);
-  const yesterday = new Date(now);
-  yesterday.setDate(yesterday.getDate() - 1);
-  const yesterdayStr = yesterday.toISOString().slice(0, 10);
-  const weekAgo = new Date(now);
-  weekAgo.setDate(weekAgo.getDate() - 6);
+  const todayStr = toLocalDateString(now);
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  const yesterdayStr = toLocalDateString(yesterday);
+  const weekAgo = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6);
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
 
   const filteredSales = sales.filter(s => {
-    const d = s.created_at.slice(0, 10);
-    if (filter === 'today') return d === todayStr;
-    if (filter === 'yesterday') return d === yesterdayStr;
-    if (filter === 'week') return new Date(s.created_at) >= weekAgo;
-    if (filter === 'month') return new Date(s.created_at) >= monthStart;
+    const localDate = parseUtcDate(s.created_at);
+    const localDayStr = toLocalDateString(localDate);
+    if (filter === 'today') return localDayStr === todayStr;
+    if (filter === 'yesterday') return localDayStr === yesterdayStr;
+    if (filter === 'week') return localDate >= weekAgo;
+    if (filter === 'month') return localDate >= monthStart;
     return true;
   });
 
@@ -139,6 +138,9 @@ export function SalesHistoryPage({ onNavigate }: SalesHistoryPageProps) {
                 <div className="text-sm font-semibold text-slate-700 mt-1">
                   Payment: {getPaymentLabel(selectedSale.payment_type)}
                 </div>
+                {selectedSale.notes && (
+                  <div className="text-xs text-slate-500 mt-1">Note: {selectedSale.notes}</div>
+                )}
               </div>
               <Receipt size={24} className="text-slate-400" />
             </div>

@@ -5,6 +5,33 @@ import { LoadingSpinner } from '../components/States';
 import { Modal } from '../components/Modal';
 import { useToast } from '../components/Toast';
 
+import { todayString } from '../utils/helpers';
+
+function parseCsvRow(line: string): string[] {
+  const cells: string[] = [];
+  let current = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      cells.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
 interface SettingsPageProps {
   onNavigate: (page: string) => void;
   onOpenPinForExpenses: () => void;
@@ -99,7 +126,7 @@ export function SettingsPage({ onNavigate, onOpenPinForExpenses }: SettingsPageP
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `kirana-products-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.download = `kirana-products-${todayString()}.csv`;
       a.click();
       URL.revokeObjectURL(url);
       showToast(`Exported ${products.length} products.`);
@@ -120,19 +147,23 @@ export function SettingsPage({ onNavigate, onOpenPinForExpenses }: SettingsPageP
         return;
       }
 
-      const headers = lines[0].split(',').map(h => h.trim().toLowerCase().replace(/^"|"$/g, ''));
+      const headers = parseCsvRow(lines[0]).map(h => h.toLowerCase());
       const productsToImport = [];
 
       for (let i = 1; i < lines.length; i++) {
-        const cols = lines[i].match(/(".*?"|[^",\s]+)(?=\s*,|\s*$)/g) || lines[i].split(',');
-        const clean = (idx: number) => (cols[idx] || '').trim().replace(/^"|"$/g, '');
+        const cols = parseCsvRow(lines[i]);
         const getCol = (name: string) => {
           const idx = headers.indexOf(name);
-          return idx >= 0 ? clean(idx) : '';
+          return idx >= 0 ? (cols[idx] || '') : '';
         };
 
         const name = getCol('name');
         if (!name) continue;
+
+        const costVal = parseFloat(getCol('purchase_price') || getCol('cost_price'));
+        const sellVal = parseFloat(getCol('selling_price') || getCol('sell_price'));
+        const stockVal = parseFloat(getCol('opening_stock') || getCol('stock'));
+        const lowVal = parseFloat(getCol('low_stock') || getCol('low_stock_threshold'));
 
         productsToImport.push({
           name,
@@ -140,10 +171,10 @@ export function SettingsPage({ onNavigate, onOpenPinForExpenses }: SettingsPageP
           brand: getCol('brand') || undefined,
           size_variant: getCol('size') || getCol('size_variant') || undefined,
           barcode: getCol('barcode') || undefined,
-          cost_price: parseFloat(getCol('purchase_price') || getCol('cost_price')) || 0,
-          sell_price: parseFloat(getCol('selling_price') || getCol('sell_price')) || 0,
-          stock: parseFloat(getCol('opening_stock') || getCol('stock')) || 0,
-          low_stock_threshold: parseFloat(getCol('low_stock') || getCol('low_stock_threshold')) || 5,
+          cost_price: Number.isFinite(costVal) && costVal >= 0 ? costVal : 0,
+          sell_price: Number.isFinite(sellVal) && sellVal >= 0 ? sellVal : 0,
+          stock: Number.isFinite(stockVal) && stockVal >= 0 ? stockVal : 0,
+          low_stock_threshold: Number.isFinite(lowVal) && lowVal >= 0 ? lowVal : undefined,
         });
       }
 

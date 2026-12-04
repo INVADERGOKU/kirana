@@ -182,7 +182,7 @@ export function HomePage({ onNavigate, onOpenPin }: HomeProps) {
           </button>
         </div>
         {recentSales.length === 0 ? (
-          <p className="text-sm text-slate-400 py-3 text-center">No sales today yet.</p>
+          <p className="text-sm text-slate-400 py-3 text-center">No sales recorded yet.</p>
         ) : (
           <div className="space-y-0">
             {recentSales.map(sale => (

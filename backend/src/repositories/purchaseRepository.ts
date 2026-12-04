@@ -7,6 +7,8 @@ interface PurchaseItemInput {
   cost_price: number;
 }
 
+const roundMoney = (n: number) => Math.round(n * 100) / 100;
+
 export function recordPurchase(
   items: PurchaseItemInput[],
   supplier_id?: number | null,
@@ -20,6 +22,7 @@ export function recordPurchase(
     }
 
     let total = 0;
+    const runningStock = new Map<number, number>();
     const resolvedItems: Array<{
       product_id: number;
       product_name: string;
@@ -40,28 +43,32 @@ export function recordPurchase(
       const qty = Number(item.qty);
       const costPrice = Number(item.cost_price);
 
-      if (!qty || qty <= 0) {
+      if (!Number.isFinite(qty) || qty <= 0) {
         throw createError(`Invalid quantity for ${product.name}.`);
       }
-      if (!costPrice || costPrice < 0) {
+      if (!Number.isFinite(costPrice) || costPrice < 0) {
         throw createError(`Invalid price for ${product.name}.`);
       }
 
-      total += qty * costPrice;
+      const oldStock = runningStock.get(product.id) ?? product.stock;
+      const newStock = Math.round((oldStock + qty) * 10000) / 10000;
+      runningStock.set(product.id, newStock);
+
+      total = roundMoney(total + qty * costPrice);
       resolvedItems.push({
         product_id: product.id,
         product_name: product.name,
         qty,
         cost_price: costPrice,
-        old_stock: product.stock,
-        new_stock: product.stock + qty,
+        old_stock: oldStock,
+        new_stock: newStock,
       });
     }
 
     // Create purchase record
     const purchaseResult = db.prepare(
       'INSERT INTO purchases (supplier_id, notes, total) VALUES (?, ?, ?)'
-    ).run(supplier_id || null, notes || null, total);
+    ).run(supplier_id || null, notes?.trim() || null, total);
 
     const purchaseId = purchaseResult.lastInsertRowid as number;
 
@@ -72,7 +79,7 @@ export function recordPurchase(
     );
     const increaseStock = db.prepare(
       `UPDATE products SET
-         stock = stock + ?,
+         stock = ROUND(stock + ?, 4),
          cost_price = ?,
          updated_at = CURRENT_TIMESTAMP
        WHERE id = ?`

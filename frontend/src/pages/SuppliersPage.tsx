@@ -1,25 +1,32 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { Plus, Phone, ChevronRight, Trash2 } from 'lucide-react';
-import { Supplier } from '../types';
+import { Plus, Phone, ChevronRight, Trash2, X } from 'lucide-react';
+import { Product, Supplier } from '../types';
 import { api } from '../services/api';
-import { getCategoryIcon, formatMoney } from '../utils/helpers';
+import { getCategoryIcon } from '../utils/helpers';
 import { LoadingSpinner, EmptyState } from '../components/States';
 import { Modal } from '../components/Modal';
 import { useToast } from '../components/Toast';
 
 export function SuppliersPage() {
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [allProducts, setAllProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [editSupplier, setEditSupplier] = useState<Supplier | null>(null);
   const [form, setForm] = useState({ name: '', phone: '', notes: '' });
+  const [linkProductId, setLinkProductId] = useState('');
   const [saving, setSaving] = useState(false);
   const { showToast } = useToast();
 
   const load = useCallback(async () => {
     try {
-      const data = await api.suppliers.getAll();
+      const [data, prods] = await Promise.all([
+        api.suppliers.getAll(),
+        api.products.getAll(),
+      ]);
       setSuppliers(data);
+      setAllProducts(prods);
+      setEditSupplier(prev => prev ? (data.find(s => s.id === prev.id) || null) : null);
     } catch {
       showToast('Could not load suppliers.', 'error');
     } finally {
@@ -29,10 +36,16 @@ export function SuppliersPage() {
 
   useEffect(() => { load(); }, [load]);
 
-  const openAdd = () => { setForm({ name: '', phone: '', notes: '' }); setEditSupplier(null); setShowModal(true); };
+  const openAdd = () => {
+    setForm({ name: '', phone: '', notes: '' });
+    setEditSupplier(null);
+    setLinkProductId('');
+    setShowModal(true);
+  };
   const openEdit = (s: Supplier) => {
     setForm({ name: s.name, phone: s.phone || '', notes: s.notes || '' });
     setEditSupplier(s);
+    setLinkProductId('');
     setShowModal(true);
   };
 
@@ -68,7 +81,33 @@ export function SuppliersPage() {
     }
   };
 
+  const handleLinkProduct = async () => {
+    if (!editSupplier || !linkProductId) return;
+    try {
+      await api.suppliers.linkProduct(editSupplier.id, Number(linkProductId));
+      setLinkProductId('');
+      showToast('Product linked.');
+      await load();
+    } catch (err: any) {
+      showToast(err.message || 'Could not link product.', 'error');
+    }
+  };
+
+  const handleUnlinkProduct = async (productId: number) => {
+    if (!editSupplier) return;
+    try {
+      await api.suppliers.unlinkProduct(editSupplier.id, productId);
+      showToast('Product unlinked.');
+      await load();
+    } catch {
+      showToast('Could not unlink product.', 'error');
+    }
+  };
+
   if (loading) return <LoadingSpinner />;
+
+  const linkedIds = new Set((editSupplier?.products || []).map(p => p.id));
+  const unlinkedProducts = allProducts.filter(p => !linkedIds.has(p.id));
 
   return (
     <div className="page-container">
@@ -171,6 +210,54 @@ export function SuppliersPage() {
             {saving ? 'Saving…' : editSupplier ? 'Save Changes' : 'Add Supplier'}
           </button>
         </form>
+
+        {editSupplier && (
+          <div className="mt-5 pt-4 border-t border-slate-100 space-y-3">
+            <div className="text-xs font-bold text-slate-500 uppercase tracking-wide">Linked Products</div>
+            {editSupplier.products && editSupplier.products.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {editSupplier.products.map(p => (
+                  <span key={p.id} className="inline-flex items-center gap-1 text-xs bg-slate-100 text-slate-700 px-2.5 py-1 rounded-full">
+                    {getCategoryIcon(p.category)} {p.name}
+                    <button
+                      type="button"
+                      onClick={() => handleUnlinkProduct(p.id)}
+                      className="text-slate-400 hover:text-red-500 ml-0.5"
+                      title="Unlink product"
+                    >
+                      <X size={12} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-slate-400">No products linked to this supplier.</p>
+            )}
+
+            {unlinkedProducts.length > 0 && (
+              <div className="flex gap-2">
+                <select
+                  className="input-field flex-1 py-2 text-sm"
+                  value={linkProductId}
+                  onChange={e => setLinkProductId(e.target.value)}
+                >
+                  <option value="">Link a product…</option>
+                  {unlinkedProducts.map(p => (
+                    <option key={p.id} value={p.id}>{p.name}</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={handleLinkProduct}
+                  disabled={!linkProductId}
+                  className="btn-secondary px-4 text-xs disabled:opacity-50"
+                >
+                  Link
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </Modal>
     </div>
   );

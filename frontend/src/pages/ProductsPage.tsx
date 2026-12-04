@@ -32,6 +32,7 @@ const defaultForm: ProductFormData = {
 export function ProductsPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [defaultLowStock, setDefaultLowStock] = useState('5');
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
@@ -45,12 +46,14 @@ export function ProductsPage() {
 
   const load = useCallback(async () => {
     try {
-      const [prods, sups] = await Promise.all([
+      const [prods, sups, settings] = await Promise.all([
         api.products.getAll(),
         api.suppliers.getAll(),
+        api.settings.get(),
       ]);
       setProducts(prods);
       setSuppliers(sups);
+      setDefaultLowStock(String(settings.low_stock_default ?? 5));
     } catch {
       showToast('Could not load products.', 'error');
     } finally {
@@ -76,7 +79,11 @@ export function ProductsPage() {
   const lowCount = products.filter(p => getStockStatus(p.stock, p.low_stock_threshold) === 'low').length;
   const outCount = products.filter(p => getStockStatus(p.stock, p.low_stock_threshold) === 'out').length;
 
-  const openAdd = () => { setForm(defaultForm); setEditProduct(null); setShowAddModal(true); };
+  const openAdd = () => {
+    setForm({ ...defaultForm, low_stock_threshold: defaultLowStock });
+    setEditProduct(null);
+    setShowAddModal(true);
+  };
   const openEdit = (p: Product) => {
     setForm({
       name: p.name, category: p.category, brand: p.brand || '',
@@ -92,21 +99,21 @@ export function ProductsPage() {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.name.trim()) { showToast('Product name is required.', 'error'); return; }
-    if (!form.sell_price) { showToast('Please enter the selling price.', 'error'); return; }
-    if (!form.cost_price) { showToast('Please enter the purchase price.', 'error'); return; }
+    if (form.sell_price === '') { showToast('Please enter the selling price.', 'error'); return; }
+    if (form.cost_price === '') { showToast('Please enter the purchase price.', 'error'); return; }
 
     setSaving(true);
     try {
       const payload = {
         name: form.name.trim(),
         category: form.category,
-        brand: form.brand || undefined,
-        size_variant: form.size_variant || undefined,
-        barcode: form.barcode || undefined,
+        brand: form.brand.trim() || undefined,
+        size_variant: form.size_variant.trim() || undefined,
+        barcode: form.barcode.trim() || undefined,
         sell_price: parseFloat(form.sell_price),
         cost_price: parseFloat(form.cost_price),
         stock: parseFloat(form.stock || '0'),
-        low_stock_threshold: parseFloat(form.low_stock_threshold || '5'),
+        low_stock_threshold: parseFloat(form.low_stock_threshold || defaultLowStock),
         default_supplier_id: form.default_supplier_id ? parseInt(form.default_supplier_id) : null,
       };
 
@@ -347,21 +354,26 @@ export function ProductsPage() {
                 onChange={e => setForm(f => ({ ...f, cost_price: e.target.value }))} inputMode="decimal" />
             </div>
           </div>
-          {form.sell_price && form.cost_price && parseFloat(form.sell_price) > 0 && parseFloat(form.cost_price) >= 0 && (
-            <div className="bg-emerald-50 rounded-xl px-4 py-2.5 text-sm text-emerald-700">
-              Margin: <strong>{formatMoney(parseFloat(form.sell_price) - parseFloat(form.cost_price))}</strong> per unit
-            </div>
-          )}
+          {form.sell_price !== '' && form.cost_price !== '' && !Number.isNaN(parseFloat(form.sell_price)) && !Number.isNaN(parseFloat(form.cost_price)) && (() => {
+            const margin = parseFloat(form.sell_price) - parseFloat(form.cost_price);
+            return (
+              <div className={`rounded-xl px-4 py-2.5 text-sm ${margin < 0 ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700'}`}>
+                {margin < 0 ? '⚠️ Loss: ' : 'Margin: '}
+                <strong>{formatMoney(margin)}</strong> per unit
+                {margin < 0 && ' (selling below cost)'}
+              </div>
+            );
+          })()}
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="label">Current Stock</label>
-              <input className="input-field" type="number" min="0" placeholder="0" value={form.stock}
-                onChange={e => setForm(f => ({ ...f, stock: e.target.value }))} inputMode="numeric" />
+              <input className="input-field" type="number" step="any" min="0" placeholder="0" value={form.stock}
+                onChange={e => setForm(f => ({ ...f, stock: e.target.value }))} inputMode="decimal" />
             </div>
             <div>
               <label className="label">Low Stock Alert</label>
-              <input className="input-field" type="number" min="0" placeholder="5" value={form.low_stock_threshold}
-                onChange={e => setForm(f => ({ ...f, low_stock_threshold: e.target.value }))} inputMode="numeric" />
+              <input className="input-field" type="number" step="any" min="0" placeholder={defaultLowStock} value={form.low_stock_threshold}
+                onChange={e => setForm(f => ({ ...f, low_stock_threshold: e.target.value }))} inputMode="decimal" />
             </div>
           </div>
           <div>

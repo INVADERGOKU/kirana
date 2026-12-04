@@ -17,7 +17,7 @@ import expenseRoutes from './routes/expenses';
 import dashboardRoutes from './routes/dashboard';
 import reportRoutes from './routes/reports';
 import settingsRoutes from './routes/settings';
-import authRoutes from './routes/auth';
+import authRoutes, { requireOwnerPin } from './routes/auth';
 
 dotenv.config();
 
@@ -65,9 +65,9 @@ app.use('/api/products', productRoutes);
 app.use('/api/suppliers', supplierRoutes);
 app.use('/api/sales', saleRoutes);
 app.use('/api/purchases', purchaseRoutes);
-app.use('/api/expenses', expenseRoutes);
+app.use('/api/expenses', requireOwnerPin, expenseRoutes);
 app.use('/api/dashboard', dashboardRoutes);
-app.use('/api/reports', reportRoutes);
+app.use('/api/reports', requireOwnerPin, reportRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/auth', authRoutes);
 

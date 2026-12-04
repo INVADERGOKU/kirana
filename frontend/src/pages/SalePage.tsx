@@ -17,6 +17,7 @@ export function SalePage({ onNavigate }: SalePageProps) {
   const [search, setSearch] = useState('');
   const [cart, setCart] = useState<Record<number, number>>({}); // productId -> qty
   const [paymentType, setPaymentType] = useState<PaymentType>('cash');
+  const [notes, setNotes] = useState('');
   const [completing, setCompleting] = useState(false);
   const [showScanner, setShowScanner] = useState(false);
   const [showSuccess, setShowSuccess] = useState<{ total: number; profit: number } | null>(null);
@@ -69,6 +70,9 @@ export function SalePage({ onNavigate }: SalePageProps) {
       showToast(`${product.name} is out of stock.`, 'error');
       return;
     }
+    if (product.sell_price <= 0) {
+      showToast(`"${product.name}" has ₹0 selling price — update price in Stock.`, 'info');
+    }
     const currentQty = cart[product.id] || 0;
     if (currentQty + 1 > product.stock) {
       showToast(`Only ${product.stock} available for "${product.name}".`, 'error');
@@ -80,7 +84,7 @@ export function SalePage({ onNavigate }: SalePageProps) {
 
   const filteredProducts = products.filter(p => {
     const q = search.toLowerCase();
-    return !q || (p.name + ' ' + p.category + ' ' + (p.brand || '')).toLowerCase().includes(q);
+    return !q || (p.name + ' ' + p.category + ' ' + (p.brand || '') + ' ' + (p.barcode || '')).toLowerCase().includes(q);
   });
 
   const handleCompleteSale = async () => {
@@ -93,10 +97,12 @@ export function SalePage({ onNavigate }: SalePageProps) {
       const result = await api.sales.create({
         items: cartItems.map(item => ({ product_id: item.product.id, qty: item.qty })),
         payment_type: paymentType,
+        notes: notes.trim() || undefined,
       });
       setShowSuccess({ total: result.total, profit: result.profit });
       setCart({});
       setSearch('');
+      setNotes('');
       await load(); // refresh stock
     } catch (err: any) {
       showToast(err.message, 'error');
@@ -235,6 +241,14 @@ export function SalePage({ onNavigate }: SalePageProps) {
                 </div>
               ))}
             </div>
+
+            {/* Optional note */}
+            <input
+              className="w-full px-3 py-2 mb-2.5 text-xs rounded-xl bg-slate-50 border border-slate-100 text-slate-700 placeholder:text-slate-400 focus:outline-none focus:border-slate-300"
+              placeholder="Optional note (e.g. customer name)"
+              value={notes}
+              onChange={e => setNotes(e.target.value)}
+            />
 
             {/* Payment type */}
             <div className="flex gap-2 mb-3">

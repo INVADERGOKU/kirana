@@ -1,5 +1,8 @@
 import { getDb } from '../db/connection';
 import { createError } from '../middleware/errorHandler';
+import { buildLocalDateFilter } from './dashboardRepository';
+
+const roundMoney = (n: number) => Math.round(n * 100) / 100;
 
 interface SaleItemInput {
   product_id: number;
@@ -34,6 +37,16 @@ export function completeSale(
       throw createError('No items in sale. Please add products.');
     }
 
+    // Merge duplicate product_ids so stock checks reflect total requested quantity
+    const mergedItems = new Map<number, number>();
+    for (const item of items) {
+      const qty = Number(item.qty);
+      if (!Number.isFinite(qty) || qty <= 0) {
+        throw createError('Invalid quantity in sale.');
+      }
+      mergedItems.set(item.product_id, (mergedItems.get(item.product_id) || 0) + qty);
+    }
+
     let total = 0;
     let costTotal = 0;
     const resolvedItems: Array<{
@@ -46,17 +59,12 @@ export function completeSale(
       line_profit: number;
     }> = [];
 
-    for (const item of items) {
-      const product = db.prepare('SELECT * FROM products WHERE id = ? AND active = 1').get(item.product_id) as
+    for (const [productId, qty] of mergedItems.entries()) {
+      const product = db.prepare('SELECT * FROM products WHERE id = ? AND active = 1').get(productId) as
         { id: number; name: string; sell_price: number; cost_price: number; stock: number } | undefined;
 
       if (!product) {
-        throw createError(`Product not found (ID: ${item.product_id}). Please refresh and try again.`);
-      }
-
-      const qty = Number(item.qty);
-      if (!qty || qty <= 0) {
-        throw createError(`Invalid quantity for ${product.name}.`);
+        throw createError(`Product not found (ID: ${productId}). Please refresh and try again.`);
       }
 
       if (product.stock < qty) {
@@ -67,10 +75,10 @@ export function completeSale(
         );
       }
 
-      const lineTotal = product.sell_price * qty;
-      const lineCost = product.cost_price * qty;
-      total += lineTotal;
-      costTotal += lineCost;
+      const lineTotal = roundMoney(product.sell_price * qty);
+      const lineCost = roundMoney(product.cost_price * qty);
+      total = roundMoney(total + lineTotal);
+      costTotal = roundMoney(costTotal + lineCost);
 
       resolvedItems.push({
         product_id: product.id,
@@ -79,14 +87,14 @@ export function completeSale(
         sell_price: product.sell_price,
         cost_price: product.cost_price,
         line_total: lineTotal,
-        line_profit: lineTotal - lineCost,
+        line_profit: roundMoney(lineTotal - lineCost),
       });
     }
 
     // Create sale record
     const saleResult = db.prepare(
       'INSERT INTO sales (total, cost_total, payment_type, notes) VALUES (?, ?, ?, ?)'
-    ).run(total, costTotal, payment_type, notes || null);
+    ).run(total, costTotal, payment_type, notes?.trim() || null);
 
     const saleId = saleResult.lastInsertRowid as number;
 
@@ -96,7 +104,7 @@ export function completeSale(
        VALUES (?, ?, ?, ?, ?, ?)`
     );
     const decreaseStock = db.prepare(
-      'UPDATE products SET stock = stock - ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
+      'UPDATE products SET stock = ROUND(stock - ?, 4), updated_at = CURRENT_TIMESTAMP WHERE id = ?'
     );
 
     for (const item of resolvedItems) {
@@ -108,7 +116,7 @@ export function completeSale(
       sale_id: saleId,
       total,
       cost_total: costTotal,
-      profit: total - costTotal,
+      profit: roundMoney(total - costTotal),
       items: resolvedItems,
     };
   });
@@ -116,19 +124,26 @@ export function completeSale(
   return tx();
 }
 
-export function getSales(options: { limit?: number; date?: string; payment_type?: string } = {}) {
+export function getSales(options: {
+  limit?: number;
+  date?: string;
+  period?: 'today' | 'week' | 'month';
+  payment_type?: string;
+} = {}) {
   const db = getDb();
   let query = `
     SELECT s.id, s.total, s.cost_total, s.payment_type, s.notes, s.created_at,
-           (s.total - s.cost_total) as profit
+           ROUND(s.total - s.cost_total, 2) as profit
     FROM sales s
   `;
   const params: (string | number)[] = [];
   const conditions: string[] = [];
 
   if (options.date) {
-    conditions.push('date(s.created_at) = date(?)');
+    conditions.push("date(s.created_at, 'localtime') = date(?)");
     params.push(options.date);
+  } else if (options.period) {
+    conditions.push(buildLocalDateFilter('s.created_at', options.period));
   }
   if (options.payment_type) {
     conditions.push('s.payment_type = ?');
@@ -138,7 +153,7 @@ export function getSales(options: { limit?: number; date?: string; payment_type?
     query += ' WHERE ' + conditions.join(' AND ');
   }
 
-  query += ' ORDER BY s.created_at DESC';
+  query += ' ORDER BY s.created_at DESC, s.id DESC';
   if (options.limit) {
     query += ' LIMIT ?';
     params.push(options.limit);
