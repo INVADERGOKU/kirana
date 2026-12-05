@@ -151,18 +151,32 @@ export function ProductsPage() {
       return;
     }
     try {
-      const res = await api.products.scanAdd(code);
-      await load();
-      openEdit(res.product);
-      if (!res.created) {
+      const res = await api.products.lookup(code);
+      if (res.foundInStore && res.product) {
+        openEdit(res.product);
         showToast(`Found ${res.product.name}`);
-      } else if (res.foundOnline) {
-        showToast(`Added "${res.product.name}"! Set price & stock.`);
+        return;
+      }
+
+      setEditProduct(null);
+      setForm({
+        ...defaultForm,
+        barcode: code,
+        name: res.name || '',
+        brand: res.brand || '',
+        size_variant: res.size_variant || '',
+        category: res.category && CATEGORIES.includes(res.category) ? res.category : 'Grocery',
+        sell_price: res.sell_price ? String(res.sell_price) : '',
+        low_stock_threshold: defaultLowStock,
+      });
+      setShowAddModal(true);
+      if (res.foundOnline && res.name) {
+        showToast(`Found "${res.name}"${res.source ? ` (${res.source})` : ''}! Enter price & stock to save.`);
       } else {
-        showToast('Product added! Enter name, price & stock.', 'info');
+        showToast('Barcode not found online. Enter product details to save.', 'info');
       }
     } catch (err: any) {
-      showToast(err.message || 'Could not add product from barcode.', 'error');
+      showToast(err.message || 'Could not look up barcode.', 'error');
     }
   };
 

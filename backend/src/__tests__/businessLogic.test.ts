@@ -10,7 +10,7 @@ process.env.DB_PATH = testDbPath;
 
 import { getDb } from '../db/connection';
 import { runMigrations } from '../db/migrations';
-import { createProduct, getProductById, updateProduct, bulkImportProducts } from '../repositories/productRepository';
+import { createProduct, getProductById, updateProduct, bulkImportProducts, setProductBarcode } from '../repositories/productRepository';
 import { completeSale, getSales } from '../repositories/saleRepository';
 import { recordPurchase } from '../repositories/purchaseRepository';
 import { getDashboard, getReports } from '../repositories/dashboardRepository';
@@ -153,6 +153,18 @@ test('Final Acceptance Flow & Critical Business Logic', async (t) => {
     assert.equal(imported, 1);
     assert.equal(getProductById(productId)?.name, 'Tata Salt Updated');
     assert.equal(getProductById(productId)?.sell_price, 30);
+
+    // Link barcode to an unbarcoded product and verify duplicate rejection
+    const unbarcodedId = createProduct({
+      name: 'Unbarcoded Maggi',
+      category: 'Instant Food',
+      sell_price: 14,
+      cost_price: 11,
+      stock: 10,
+    });
+    assert.throws(() => setProductBarcode(unbarcodedId, '8901058000010'), /already assigned/);
+    const linked = setProductBarcode(unbarcodedId, '8901058000999');
+    assert.equal(linked?.barcode, '8901058000999');
   });
 });
 

@@ -33,6 +33,24 @@ export const api = {
     getAll: () => request<Product[]>('/products'),
     getById: (id: number) => request<Product>(`/products/${id}`),
     getByBarcode: (barcode: string) => request<Product>(`/products/barcode/${encodeURIComponent(barcode)}`),
+    lookup: (barcode: string) =>
+      request<{
+        foundInStore: boolean;
+        foundOnline: boolean;
+        barcode: string;
+        source?: string;
+        name?: string;
+        brand?: string;
+        size_variant?: string;
+        category?: string;
+        sell_price?: number;
+        product?: Product;
+      }>(`/products/lookup/${encodeURIComponent(barcode)}`),
+    setBarcode: (id: number, barcode: string) =>
+      request<{ ok: boolean; product: Product }>(`/products/${id}/barcode`, {
+        method: 'PATCH',
+        body: JSON.stringify({ barcode }),
+      }),
     scanAdd: (barcode: string) =>
       request<{ created: boolean; foundOnline: boolean; product: Product }>('/products/scan-add', {
         method: 'POST',

@@ -122,6 +122,18 @@ export function updateProduct(id: number, data: {
   }
 }
 
+export function setProductBarcode(id: number, barcode: string): Product | undefined {
+  const db = getDb();
+  const existing = getProductById(id);
+  if (!existing) {
+    throw createError('Product not found.', 404);
+  }
+  const cleanBarcode = assertUniqueBarcode(barcode, id);
+  db.prepare('UPDATE products SET barcode = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND active = 1')
+    .run(cleanBarcode, id);
+  return getProductById(id);
+}
+
 export function deleteProduct(id: number): void {
   const db = getDb();
   db.prepare('UPDATE products SET active = 0 WHERE id = ?').run(id);

@@ -1,7 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import {
-  getAllProducts, getProductById, createProduct, updateProduct,
+  getAllProducts, getProductById, createProduct, updateProduct, setProductBarcode,
   deleteProduct, getLowStockProducts, getProductByBarcode, bulkImportProducts,
   getDefaultLowStockThreshold
 } from '../repositories/productRepository';
@@ -31,15 +31,131 @@ router.get('/barcode/:code', (req: Request, res: Response) => {
 
 function mapExternalCategory(tags: string[] = []): string {
   const joined = tags.join(' ').toLowerCase();
-  if (joined.includes('beverage') || joined.includes('soda') || joined.includes('juice') || joined.includes('coffee') || joined.includes('tea') || joined.includes('water')) return 'Beverages';
+  if (joined.includes('beverage') || joined.includes('soda') || joined.includes('juice') || joined.includes('coffee') || joined.includes('tea') || joined.includes('water') || joined.includes('drink')) return 'Beverages';
   if (joined.includes('biscuit') || joined.includes('cookie')) return 'Biscuits';
   if (joined.includes('snack') || joined.includes('chip') || joined.includes('namkeen')) return 'Snacks';
   if (joined.includes('noodle') || joined.includes('pasta') || joined.includes('instant')) return 'Instant Food';
   if (joined.includes('detergent') || joined.includes('clean') || joined.includes('dishwash') || joined.includes('household')) return 'Household';
-  if (joined.includes('shampoo') || joined.includes('soap') || joined.includes('toothpaste') || joined.includes('hair') || joined.includes('skin') || joined.includes('cosmetic') || joined.includes('oil') && joined.includes('hair')) return 'Personal Care';
-  if (joined.includes('salt') || joined.includes('flour') || joined.includes('atta') || joined.includes('rice') || joined.includes('spice') || joined.includes('food')) return 'Grocery';
+  if (joined.includes('shampoo') || joined.includes('soap') || joined.includes('toothpaste') || joined.includes('hair') || joined.includes('skin') || joined.includes('cosmetic') || joined.includes('personal care')) return 'Personal Care';
+  if (joined.includes('salt') || joined.includes('flour') || joined.includes('atta') || joined.includes('rice') || joined.includes('spice') || joined.includes('food') || joined.includes('grocery')) return 'Grocery';
   return 'Other';
 }
+
+interface OnlineLookupResult {
+  foundOnline: boolean;
+  source?: string;
+  name?: string;
+  brand?: string;
+  size_variant?: string;
+  category: string;
+  sell_price?: number;
+}
+
+async function queryOpenFacts(baseUrl: string, source: string, code: string): Promise<OnlineLookupResult | null> {
+  const resp = await fetch(`${baseUrl}/api/v2/product/${encodeURIComponent(code)}.json`, {
+    signal: AbortSignal.timeout(4500),
+    headers: { 'User-Agent': 'KiranaStoreApp/1.0' },
+  });
+  if (!resp.ok) return null;
+  const data = (await resp.json()) as {
+    status?: number;
+    product?: {
+      product_name?: string;
+      product_name_en?: string;
+      generic_name?: string;
+      brands?: string;
+      quantity?: string;
+      categories_tags?: string[];
+    };
+  };
+  if (data.status !== 1 || !data.product) return null;
+  const p = data.product;
+  const name = (p.product_name || p.product_name_en || p.generic_name || '').trim();
+  if (!name) return null;
+  return {
+    foundOnline: true,
+    source,
+    name,
+    brand: p.brands ? p.brands.split(',')[0].trim() || undefined : undefined,
+    size_variant: p.quantity ? p.quantity.trim() || undefined : undefined,
+    category: p.categories_tags?.length ? mapExternalCategory(p.categories_tags) : 'Grocery',
+  };
+}
+
+async function queryUpcItemDb(code: string): Promise<OnlineLookupResult | null> {
+  const resp = await fetch(`https://api.upcitemdb.com/prod/trial/lookup?upc=${encodeURIComponent(code)}`, {
+    signal: AbortSignal.timeout(4500),
+    headers: { 'User-Agent': 'KiranaStoreApp/1.0' },
+  });
+  if (!resp.ok) return null;
+  const data = (await resp.json()) as {
+    code?: string;
+    items?: Array<{
+      title?: string;
+      brand?: string;
+      size?: string;
+      weight?: string;
+      category?: string;
+      currency?: string;
+      lowest_recorded_price?: number;
+      offers?: Array<{ currency?: string; price?: number }>;
+    }>;
+  };
+  if (data.code !== 'OK' || !data.items?.length) return null;
+  const item = data.items[0];
+  const name = (item.title || '').trim();
+  if (!name) return null;
+
+  let sell_price: number | undefined;
+  const inrOffer = item.offers?.find(o => o.currency === 'INR' && typeof o.price === 'number' && o.price > 0);
+  if (inrOffer?.price) {
+    sell_price = inrOffer.price;
+  } else if (item.currency === 'INR' && typeof item.lowest_recorded_price === 'number' && item.lowest_recorded_price > 0) {
+    sell_price = item.lowest_recorded_price;
+  }
+
+  return {
+    foundOnline: true,
+    source: 'UPCitemdb',
+    name,
+    brand: item.brand?.trim() || undefined,
+    size_variant: (item.size || item.weight || '').trim() || undefined,
+    category: item.category ? mapExternalCategory([item.category]) : 'Grocery',
+    sell_price,
+  };
+}
+
+async function lookupBarcodeOnline(code: string): Promise<OnlineLookupResult> {
+  const results = await Promise.allSettled([
+    queryOpenFacts('https://world.openfoodfacts.org', 'OpenFoodFacts', code),
+    queryOpenFacts('https://world.openbeautyfacts.org', 'OpenBeautyFacts', code),
+    queryOpenFacts('https://world.openproductsfacts.org', 'OpenProductsFacts', code),
+    queryUpcItemDb(code),
+  ]);
+
+  for (const res of results) {
+    if (res.status === 'fulfilled' && res.value) {
+      return res.value;
+    }
+  }
+  return { foundOnline: false, category: 'Grocery' };
+}
+
+// GET /api/products/lookup/:code (checks store DB first, then online databases without creating dummy rows)
+router.get('/lookup/:code', async (req: Request, res: Response) => {
+  const code = req.params.code.trim();
+  const existing = getProductByBarcode(code);
+  if (existing) {
+    res.json({ foundInStore: true, foundOnline: false, barcode: code, product: existing });
+    return;
+  }
+  const online = await lookupBarcodeOnline(code);
+  res.json({
+    foundInStore: false,
+    barcode: code,
+    ...online,
+  });
+});
 
 // POST /api/products/scan-add
 router.post('/scan-add', async (req: Request, res: Response, next: NextFunction) => {
@@ -53,65 +169,22 @@ router.post('/scan-add', async (req: Request, res: Response, next: NextFunction)
       return;
     }
 
-    let name = `Product ${code}`;
-    let brand: string | undefined;
-    let size_variant: string | undefined;
-    let category = 'Grocery';
-    let foundOnline = false;
-
-    try {
-      const resp = await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(code)}.json`, {
-        signal: AbortSignal.timeout(2000),
-        headers: { 'User-Agent': 'KiranaStoreApp/1.0' },
-      });
-      if (resp.ok) {
-        const data = (await resp.json()) as {
-          status?: number;
-          product?: {
-            product_name?: string;
-            product_name_en?: string;
-            generic_name?: string;
-            brands?: string;
-            quantity?: string;
-            categories_tags?: string[];
-          };
-        };
-        if (data.status === 1 && data.product) {
-          const p = data.product;
-          const fetchedName = (p.product_name || p.product_name_en || p.generic_name || '').trim();
-          if (fetchedName) {
-            name = fetchedName;
-            foundOnline = true;
-          }
-          if (p.brands) {
-            brand = p.brands.split(',')[0].trim() || undefined;
-          }
-          if (p.quantity) {
-            size_variant = p.quantity.trim() || undefined;
-          }
-          if (p.categories_tags?.length) {
-            category = mapExternalCategory(p.categories_tags);
-          }
-        }
-      }
-    } catch {
-      // Network timeout or offline: fall back to creating with barcode
-    }
+    const online = await lookupBarcodeOnline(code);
 
     const id = createProduct({
-      name,
-      category,
-      brand,
-      size_variant,
+      name: online.name || `Product ${code}`,
+      category: online.category,
+      brand: online.brand,
+      size_variant: online.size_variant,
       barcode: code,
-      sell_price: 0,
+      sell_price: online.sell_price ?? 0,
       cost_price: 0,
       stock: 0,
       low_stock_threshold: getDefaultLowStockThreshold(),
     });
 
     const createdProduct = getProductById(id);
-    res.status(201).json({ created: true, foundOnline, product: createdProduct });
+    res.status(201).json({ created: true, foundOnline: online.foundOnline, product: createdProduct });
   } catch (err) {
     next(err);
   }
@@ -160,6 +233,17 @@ router.put('/:id', (req: Request, res: Response, next: NextFunction) => {
       low_stock_threshold: data.low_stock_threshold ?? getDefaultLowStockThreshold(),
     });
     res.json({ ok: true, message: 'Product updated.' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PATCH /api/products/:id/barcode
+router.patch('/:id/barcode', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { barcode } = z.object({ barcode: z.string().min(1, 'Barcode is required') }).parse(req.body);
+    const updated = setProductBarcode(Number(req.params.id), barcode);
+    res.json({ ok: true, product: updated });
   } catch (err) {
     next(err);
   }

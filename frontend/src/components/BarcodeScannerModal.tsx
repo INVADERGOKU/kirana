@@ -8,6 +8,8 @@ interface BarcodeScannerModalProps {
   onScan: (barcode: string) => void;
   title?: string;
   continuous?: boolean;
+  scanFeedback?: string | null;
+  footerAction?: React.ReactNode;
 }
 
 interface NativeBarcodeDetector {
@@ -44,6 +46,8 @@ export function BarcodeScannerModal({
   onScan,
   title = 'Scan Barcode',
   continuous = false,
+  scanFeedback,
+  footerAction,
 }: BarcodeScannerModalProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -327,9 +331,9 @@ export function BarcodeScannerModal({
               </div>
             </div>
           )}
-          {lastDetected && (
-            <div className="absolute bottom-2 left-1/2 -translate-x-1/2 bg-emerald-600 text-white text-xs font-bold px-3 py-1 rounded-full shadow">
-              Detected: {lastDetected}
+          {(scanFeedback || lastDetected) && (
+            <div className="absolute bottom-2 left-1/2 -translate-x-1/2 max-w-[92%] truncate bg-emerald-600 text-white text-xs font-bold px-3 py-1 rounded-full shadow">
+              {scanFeedback || `Detected: ${lastDetected}`}
             </div>
           )}
           {error && (
@@ -378,6 +382,7 @@ export function BarcodeScannerModal({
             Find
           </button>
         </form>
+        {footerAction && <div className="mt-3">{footerAction}</div>}
       </div>
     </div>
   );
