@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { newDb } from 'pg-mem';
 import type { Pool } from 'pg';
 
-import { setPool, closeDb } from '../db/connection';
+import { setPool, closeDb, query } from '../db/connection';
 import { runMigrations } from '../db/migrations';
-import { createProduct, getProductById, updateProduct, bulkImportProducts, setProductBarcode } from '../repositories/productRepository';
+import { seedDemo } from '../db/seed';
+import { createProduct, getProductById, updateProduct, bulkImportProducts, setProductBarcode, getAllProducts } from '../repositories/productRepository';
 import { completeSale, getSales } from '../repositories/saleRepository';
 import { recordPurchase } from '../repositories/purchaseRepository';
 import { getDashboard, getReports } from '../repositories/dashboardRepository';
@@ -166,6 +167,23 @@ test('Final Acceptance Flow & Critical Business Logic (PostgreSQL)', async (t) =
     await assert.rejects(async () => setProductBarcode(unbarcodedId, '8901058000010'), /already assigned/);
     const linked = await setProductBarcode(unbarcodedId, '8901058000999');
     assert.equal(linked?.barcode, '8901058000999');
+  });
+
+  await t.test('7. seedDemo deduplicates unreferenced duplicate products cleanly', async () => {
+    // Insert a duplicate unreferenced product and verify seedDemo cleans it up without touching referenced ones
+    await query(
+      `INSERT INTO products (name, category, brand, size_variant, barcode, sell_price, cost_price, stock, low_stock_threshold)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      ['Unbarcoded Maggi', 'Instant Food', null, null, '8901058000999', 14, 11, 10, 5]
+    );
+    const before = await getAllProducts();
+    const maggiCountBefore = before.filter(p => p.name === 'Unbarcoded Maggi').length;
+    assert.equal(maggiCountBefore, 2);
+
+    await seedDemo();
+    const after = await getAllProducts();
+    const maggiCountAfter = after.filter(p => p.name === 'Unbarcoded Maggi').length;
+    assert.equal(maggiCountAfter, 1);
   });
 });
 

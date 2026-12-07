@@ -1,7 +1,14 @@
-import { query } from './connection';
+import { isCustomPool, withTransaction } from './connection';
+
+let migrationsDone = false;
 
 export async function runMigrations(): Promise<void> {
-  await query(`
+  if (migrationsDone) return;
+  await withTransaction(async (client) => {
+    if (!isCustomPool()) {
+      await client.query('SELECT pg_advisory_xact_lock(72839100)');
+    }
+    await client.query(`
     CREATE TABLE IF NOT EXISTS settings (
       id INTEGER PRIMARY KEY CHECK(id = 1),
       shop_name TEXT NOT NULL DEFAULT 'Shree Kirana Store',
@@ -102,6 +109,8 @@ export async function runMigrations(): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_purchases_created ON purchases(created_at);
     CREATE INDEX IF NOT EXISTS idx_expenses_created ON expenses(created_at);
   `);
+  });
 
+  migrationsDone = true;
   console.log('✅ Migrations complete');
 }

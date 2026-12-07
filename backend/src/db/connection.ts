@@ -12,9 +12,15 @@ export interface DbClient {
 }
 
 let pool: Pool | null = null;
+let customPoolInjected = false;
 
 export function setPool(customPool: Pool): void {
   pool = customPool;
+  customPoolInjected = true;
+}
+
+export function isCustomPool(): boolean {
+  return customPoolInjected;
 }
 
 export function getPool(): Pool {

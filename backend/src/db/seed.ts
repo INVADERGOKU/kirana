@@ -1,17 +1,90 @@
-import { query, withTransaction } from './connection';
+import { isCustomPool, withTransaction } from './connection';
 import { runMigrations } from './migrations';
 
 export async function seedDemo(): Promise<void> {
   await runMigrations();
 
-  const existingRes = await query<{ c: number }>('SELECT COUNT(*) as c FROM products');
-  const existing = Number(existingRes.rows[0]?.c || 0);
-  if (existing > 0) {
-    console.log('⚠️  Database already has data. Skipping seed.');
-    return;
-  }
-
   await withTransaction(async (client) => {
+    // Prevent concurrent serverless cold-starts from seeding duplicate demo rows
+    if (!isCustomPool()) {
+      await client.query('SELECT pg_advisory_xact_lock(72839101)');
+    }
+
+    // Clean up any duplicate unreferenced rows caused by earlier concurrent cold-start seeds
+    const allProdsRes = await client.query<{
+      id: number;
+      name: string;
+      barcode: string | null;
+      size_variant: string | null;
+    }>('SELECT id, name, barcode, size_variant FROM products WHERE active = TRUE ORDER BY id');
+
+    if (allProdsRes.rows.length > 0) {
+      const seenProds = new Set<string>();
+      const candidateDupIds: number[] = [];
+      for (const row of allProdsRes.rows) {
+        const key = `${row.name}|${row.barcode || ''}|${row.size_variant || ''}`;
+        if (seenProds.has(key)) {
+          candidateDupIds.push(row.id);
+        } else {
+          seenProds.add(key);
+        }
+      }
+
+      if (candidateDupIds.length > 0) {
+        const saleRefs = await client.query<{ product_id: number }>('SELECT DISTINCT product_id FROM sale_items');
+        const purchaseRefs = await client.query<{ product_id: number }>('SELECT DISTINCT product_id FROM purchase_items');
+        const referenced = new Set<number>([
+          ...saleRefs.rows.map(r => r.product_id),
+          ...purchaseRefs.rows.map(r => r.product_id),
+        ]);
+        const safeDeleteIds = candidateDupIds.filter(id => !referenced.has(id));
+        if (safeDeleteIds.length > 0) {
+          const placeholders = safeDeleteIds.map((_, i) => `$${i + 1}`).join(', ');
+          await client.query(`DELETE FROM products WHERE id IN (${placeholders})`, safeDeleteIds);
+        }
+      }
+    }
+
+    const allSupsRes = await client.query<{ id: number; name: string; phone: string | null }>(
+      'SELECT id, name, phone FROM suppliers ORDER BY id'
+    );
+    if (allSupsRes.rows.length > 0) {
+      const seenSups = new Set<string>();
+      const candidateSupDupIds: number[] = [];
+      for (const row of allSupsRes.rows) {
+        const key = `${row.name}|${row.phone || ''}`;
+        if (seenSups.has(key)) {
+          candidateSupDupIds.push(row.id);
+        } else {
+          seenSups.add(key);
+        }
+      }
+      if (candidateSupDupIds.length > 0) {
+        const prodSupRefs = await client.query<{ default_supplier_id: number | null }>(
+          'SELECT DISTINCT default_supplier_id FROM products WHERE default_supplier_id IS NOT NULL'
+        );
+        const purchSupRefs = await client.query<{ supplier_id: number | null }>(
+          'SELECT DISTINCT supplier_id FROM purchases WHERE supplier_id IS NOT NULL'
+        );
+        const referencedSups = new Set<number>([
+          ...prodSupRefs.rows.map(r => r.default_supplier_id).filter((id): id is number => id !== null),
+          ...purchSupRefs.rows.map(r => r.supplier_id).filter((id): id is number => id !== null),
+        ]);
+        const safeSupDeleteIds = candidateSupDupIds.filter(id => !referencedSups.has(id));
+        if (safeSupDeleteIds.length > 0) {
+          const placeholders = safeSupDeleteIds.map((_, i) => `$${i + 1}`).join(', ');
+          await client.query(`DELETE FROM suppliers WHERE id IN (${placeholders})`, safeSupDeleteIds);
+        }
+      }
+    }
+
+    const existingRes = await client.query<{ c: number }>('SELECT COUNT(*) as c FROM products');
+    const existing = Number(existingRes.rows[0]?.c || 0);
+    if (existing > 0) {
+      console.log('⚠️  Database already has data. Skipping seed.');
+      return;
+    }
+
     const s1 = await client.query<{ id: number }>(
       'INSERT INTO suppliers (name, phone, notes) VALUES ($1, $2, $3) RETURNING id',
       ['ABC Distributors', '9876543210', 'Main grocery supplier']
