@@ -15,10 +15,10 @@ const PurchaseSchema = z.object({
 });
 
 // POST /api/purchases
-router.post('/', (req: Request, res: Response, next: NextFunction) => {
+router.post('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const data = PurchaseSchema.parse(req.body);
-    const result = recordPurchase(data.items, data.supplier_id, data.notes);
+    const result = await recordPurchase(data.items, data.supplier_id, data.notes);
     res.status(201).json(result);
   } catch (err) {
     next(err);
@@ -26,11 +26,15 @@ router.post('/', (req: Request, res: Response, next: NextFunction) => {
 });
 
 // GET /api/purchases
-router.get('/', (req: Request, res: Response) => {
-  const limit = req.query.limit ? Number(req.query.limit) : 50;
-  const supplier_id = req.query.supplier_id ? Number(req.query.supplier_id) : undefined;
-  const purchases = getPurchases({ limit, supplier_id });
-  res.json(purchases);
+router.get('/', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const limit = req.query.limit ? Number(req.query.limit) : 50;
+    const supplier_id = req.query.supplier_id ? Number(req.query.supplier_id) : undefined;
+    const purchases = await getPurchases({ limit, supplier_id });
+    res.json(purchases);
+  } catch (err) {
+    next(err);
+  }
 });
 
 export default router;

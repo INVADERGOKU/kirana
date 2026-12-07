@@ -1,6 +1,6 @@
-import { getDb } from '../db/connection';
+import { query, withTransaction } from '../db/connection';
 import { createError } from '../middleware/errorHandler';
-import { buildLocalDateFilter } from './dashboardRepository';
+import { addDaysToDateStr, getPeriodBounds, localDayStartToUtc } from './dashboardRepository';
 
 const roundMoney = (n: number) => Math.round(n * 100) / 100;
 
@@ -25,19 +25,16 @@ interface SaleResult {
   }>;
 }
 
-export function completeSale(
+export async function completeSale(
   items: SaleItemInput[],
   payment_type: 'cash' | 'upi' | 'other' = 'cash',
   notes?: string
-): SaleResult {
-  const db = getDb();
-
-  const tx = db.transaction((): SaleResult => {
+): Promise<SaleResult> {
+  return withTransaction(async (client) => {
     if (!items.length) {
       throw createError('No items in sale. Please add products.');
     }
 
-    // Merge duplicate product_ids so stock checks reflect total requested quantity
     const mergedItems = new Map<number, number>();
     for (const item of items) {
       const qty = Number(item.qty);
@@ -60,14 +57,23 @@ export function completeSale(
     }> = [];
 
     for (const [productId, qty] of mergedItems.entries()) {
-      const product = db.prepare('SELECT * FROM products WHERE id = ? AND active = 1').get(productId) as
-        { id: number; name: string; sell_price: number; cost_price: number; stock: number } | undefined;
+      const prodRes = await client.query<{
+        id: number;
+        name: string;
+        sell_price: number;
+        cost_price: number;
+        stock: number;
+      }>(
+        'SELECT id, name, sell_price, cost_price, stock FROM products WHERE id = $1 AND active = TRUE',
+        [productId]
+      );
+      const product = prodRes.rows[0];
 
       if (!product) {
         throw createError(`Product not found (ID: ${productId}). Please refresh and try again.`);
       }
 
-      if (product.stock < qty) {
+      if (Number(product.stock) < qty) {
         throw createError(
           `Only ${product.stock} of "${product.name}" available. Cannot sell ${qty}.`,
           400,
@@ -75,8 +81,10 @@ export function completeSale(
         );
       }
 
-      const lineTotal = roundMoney(product.sell_price * qty);
-      const lineCost = roundMoney(product.cost_price * qty);
+      const sellPrice = Number(product.sell_price);
+      const costPrice = Number(product.cost_price);
+      const lineTotal = roundMoney(sellPrice * qty);
+      const lineCost = roundMoney(costPrice * qty);
       total = roundMoney(total + lineTotal);
       costTotal = roundMoney(costTotal + lineCost);
 
@@ -84,32 +92,29 @@ export function completeSale(
         product_id: product.id,
         product_name: product.name,
         qty,
-        sell_price: product.sell_price,
-        cost_price: product.cost_price,
+        sell_price: sellPrice,
+        cost_price: costPrice,
         line_total: lineTotal,
         line_profit: roundMoney(lineTotal - lineCost),
       });
     }
 
-    // Create sale record
-    const saleResult = db.prepare(
-      'INSERT INTO sales (total, cost_total, payment_type, notes) VALUES (?, ?, ?, ?)'
-    ).run(total, costTotal, payment_type, notes?.trim() || null);
-
-    const saleId = saleResult.lastInsertRowid as number;
-
-    // Insert sale items and decrease stock
-    const insertItem = db.prepare(
-      `INSERT INTO sale_items (sale_id, product_id, product_name, qty, sell_price, cost_price)
-       VALUES (?, ?, ?, ?, ?, ?)`
+    const saleRes = await client.query<{ id: number }>(
+      'INSERT INTO sales (total, cost_total, payment_type, notes) VALUES ($1, $2, $3, $4) RETURNING id',
+      [total, costTotal, payment_type, notes?.trim() || null]
     );
-    const decreaseStock = db.prepare(
-      'UPDATE products SET stock = ROUND(stock - ?, 4), updated_at = CURRENT_TIMESTAMP WHERE id = ?'
-    );
+    const saleId = saleRes.rows[0].id;
 
     for (const item of resolvedItems) {
-      insertItem.run(saleId, item.product_id, item.product_name, item.qty, item.sell_price, item.cost_price);
-      decreaseStock.run(item.qty, item.product_id);
+      await client.query(
+        `INSERT INTO sale_items (sale_id, product_id, product_name, qty, sell_price, cost_price)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [saleId, item.product_id, item.product_name, item.qty, item.sell_price, item.cost_price]
+      );
+      await client.query(
+        'UPDATE products SET stock = stock - $1, updated_at = NOW() WHERE id = $2',
+        [Math.round(item.qty * 10000) / 10000, item.product_id]
+      );
     }
 
     return {
@@ -120,66 +125,97 @@ export function completeSale(
       items: resolvedItems,
     };
   });
-
-  return tx();
 }
 
-export function getSales(options: {
+export async function getSales(options: {
   limit?: number;
   date?: string;
   period?: 'today' | 'week' | 'month';
   payment_type?: string;
 } = {}) {
-  const db = getDb();
-  let query = `
+  let sql = `
     SELECT s.id, s.total, s.cost_total, s.payment_type, s.notes, s.created_at,
-           ROUND(s.total - s.cost_total, 2) as profit
+           (s.total - s.cost_total) AS profit
     FROM sales s
   `;
-  const params: (string | number)[] = [];
+  const params: unknown[] = [];
   const conditions: string[] = [];
 
   if (options.date) {
-    conditions.push("date(s.created_at, 'localtime') = date(?)");
-    params.push(options.date);
+    const startUtc = localDayStartToUtc(options.date);
+    const endUtc = localDayStartToUtc(addDaysToDateStr(options.date, 1));
+    params.push(startUtc, endUtc);
+    conditions.push(`s.created_at >= $${params.length - 1} AND s.created_at < $${params.length}`);
   } else if (options.period) {
-    conditions.push(buildLocalDateFilter('s.created_at', options.period));
+    const { startUtc } = getPeriodBounds(options.period);
+    params.push(startUtc);
+    conditions.push(`s.created_at >= $${params.length}`);
   }
+
   if (options.payment_type) {
-    conditions.push('s.payment_type = ?');
     params.push(options.payment_type);
+    conditions.push(`s.payment_type = $${params.length}`);
   }
+
   if (conditions.length) {
-    query += ' WHERE ' + conditions.join(' AND ');
+    sql += ' WHERE ' + conditions.join(' AND ');
   }
 
-  query += ' ORDER BY s.created_at DESC, s.id DESC';
+  sql += ' ORDER BY s.created_at DESC, s.id DESC';
   if (options.limit) {
-    query += ' LIMIT ?';
     params.push(options.limit);
+    sql += ` LIMIT $${params.length}`;
   }
 
-  const sales = db.prepare(query).all(...params) as Array<{
-    id: number; total: number; cost_total: number; payment_type: string;
-    notes: string | null; created_at: string; profit: number;
-  }>;
+  const salesRes = await query<{
+    id: number;
+    total: number;
+    cost_total: number;
+    payment_type: string;
+    notes: string | null;
+    created_at: string;
+    profit: number;
+  }>(sql, params);
 
-  // Fetch items for each sale
-  const getItems = db.prepare(
-    'SELECT * FROM sale_items WHERE sale_id = ?'
+  const sales = salesRes.rows;
+  if (!sales.length) return [];
+
+  const saleIds = sales.map(s => s.id);
+  const itemsRes = await query<{ sale_id: number }>(
+    'SELECT * FROM sale_items WHERE sale_id = ANY($1::int[]) ORDER BY id',
+    [saleIds]
   );
+
+  const itemsBySale = new Map<number, typeof itemsRes.rows>();
+  for (const item of itemsRes.rows) {
+    const list = itemsBySale.get(item.sale_id) || [];
+    list.push(item);
+    itemsBySale.set(item.sale_id, list);
+  }
 
   return sales.map(s => ({
     ...s,
-    items: getItems.all(s.id),
+    profit: roundMoney(Number(s.profit)),
+    items: itemsBySale.get(s.id) || [],
   }));
 }
 
-export function getSaleById(id: number) {
-  const db = getDb();
-  const sale = db.prepare('SELECT * FROM sales WHERE id = ?').get(id) as
-    { id: number; total: number; cost_total: number; payment_type: string; notes: string | null; created_at: string } | undefined;
+export async function getSaleById(id: number) {
+  const saleRes = await query<{
+    id: number;
+    total: number;
+    cost_total: number;
+    payment_type: string;
+    notes: string | null;
+    created_at: string;
+  }>('SELECT * FROM sales WHERE id = $1', [id]);
+  const sale = saleRes.rows[0];
   if (!sale) return null;
-  const items = db.prepare('SELECT * FROM sale_items WHERE sale_id = ?').all(id);
-  return { ...sale, profit: sale.total - sale.cost_total, items };
+
+  const itemsRes = await query('SELECT * FROM sale_items WHERE sale_id = $1 ORDER BY id', [id]);
+  return {
+    ...sale,
+    profit: roundMoney(Number(sale.total) - Number(sale.cost_total)),
+    items: itemsRes.rows,
+  };
 }

@@ -1,96 +1,95 @@
-import { getDb } from './connection';
+import { query } from './connection';
 
-export function runMigrations() {
-  const db = getDb();
-
-  db.exec(`
+export async function runMigrations(): Promise<void> {
+  await query(`
     CREATE TABLE IF NOT EXISTS settings (
       id INTEGER PRIMARY KEY CHECK(id = 1),
       shop_name TEXT NOT NULL DEFAULT 'Shree Kirana Store',
       owner_pin TEXT NOT NULL DEFAULT '1234',
       currency TEXT NOT NULL DEFAULT 'INR',
       low_stock_default INTEGER NOT NULL DEFAULT 5,
-      updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+      updated_at TIMESTAMPTZ DEFAULT NOW()
     );
 
-    INSERT OR IGNORE INTO settings (id, shop_name, owner_pin, currency, low_stock_default)
-    VALUES (1, 'Shree Kirana Store', '1234', 'INR', 5);
+    INSERT INTO settings (id, shop_name, owner_pin, currency, low_stock_default)
+    VALUES (1, 'Shree Kirana Store', '1234', 'INR', 5)
+    ON CONFLICT (id) DO NOTHING;
 
     CREATE TABLE IF NOT EXISTS suppliers (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id SERIAL PRIMARY KEY,
       name TEXT NOT NULL,
       phone TEXT,
       notes TEXT,
-      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+      created_at TIMESTAMPTZ DEFAULT NOW()
     );
 
     CREATE TABLE IF NOT EXISTS products (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id SERIAL PRIMARY KEY,
       name TEXT NOT NULL,
       category TEXT NOT NULL DEFAULT 'General',
       brand TEXT,
       size_variant TEXT,
       barcode TEXT,
-      sell_price REAL NOT NULL DEFAULT 0,
-      cost_price REAL NOT NULL DEFAULT 0,
-      stock REAL NOT NULL DEFAULT 0,
-      low_stock_threshold REAL NOT NULL DEFAULT 5,
+      sell_price NUMERIC(12, 2) NOT NULL DEFAULT 0,
+      cost_price NUMERIC(12, 2) NOT NULL DEFAULT 0,
+      stock NUMERIC(12, 4) NOT NULL DEFAULT 0,
+      low_stock_threshold NUMERIC(12, 4) NOT NULL DEFAULT 5,
       default_supplier_id INTEGER REFERENCES suppliers(id) ON DELETE SET NULL,
-      active INTEGER NOT NULL DEFAULT 1,
-      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-      updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+      active BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at TIMESTAMPTZ DEFAULT NOW(),
+      updated_at TIMESTAMPTZ DEFAULT NOW()
     );
 
     CREATE TABLE IF NOT EXISTS supplier_products (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id SERIAL PRIMARY KEY,
       supplier_id INTEGER NOT NULL REFERENCES suppliers(id) ON DELETE CASCADE,
       product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
       UNIQUE(supplier_id, product_id)
     );
 
     CREATE TABLE IF NOT EXISTS sales (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      total REAL NOT NULL DEFAULT 0,
-      cost_total REAL NOT NULL DEFAULT 0,
+      id SERIAL PRIMARY KEY,
+      total NUMERIC(12, 2) NOT NULL DEFAULT 0,
+      cost_total NUMERIC(12, 2) NOT NULL DEFAULT 0,
       payment_type TEXT NOT NULL DEFAULT 'cash',
       notes TEXT,
-      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+      created_at TIMESTAMPTZ DEFAULT NOW()
     );
 
     CREATE TABLE IF NOT EXISTS sale_items (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id SERIAL PRIMARY KEY,
       sale_id INTEGER NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
       product_id INTEGER NOT NULL REFERENCES products(id),
       product_name TEXT NOT NULL,
-      qty REAL NOT NULL,
-      sell_price REAL NOT NULL,
-      cost_price REAL NOT NULL
+      qty NUMERIC(12, 4) NOT NULL,
+      sell_price NUMERIC(12, 2) NOT NULL,
+      cost_price NUMERIC(12, 2) NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS purchases (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id SERIAL PRIMARY KEY,
       supplier_id INTEGER REFERENCES suppliers(id) ON DELETE SET NULL,
       notes TEXT,
-      total REAL NOT NULL DEFAULT 0,
-      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+      total NUMERIC(12, 2) NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ DEFAULT NOW()
     );
 
     CREATE TABLE IF NOT EXISTS purchase_items (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id SERIAL PRIMARY KEY,
       purchase_id INTEGER NOT NULL REFERENCES purchases(id) ON DELETE CASCADE,
       product_id INTEGER NOT NULL REFERENCES products(id),
       product_name TEXT NOT NULL,
-      qty REAL NOT NULL,
-      cost_price REAL NOT NULL
+      qty NUMERIC(12, 4) NOT NULL,
+      cost_price NUMERIC(12, 2) NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS expenses (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id SERIAL PRIMARY KEY,
       name TEXT NOT NULL,
-      amount REAL NOT NULL,
+      amount NUMERIC(12, 2) NOT NULL,
       category TEXT NOT NULL DEFAULT 'Other',
       notes TEXT,
-      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+      created_at TIMESTAMPTZ DEFAULT NOW()
     );
 
     CREATE INDEX IF NOT EXISTS idx_products_name ON products(name);

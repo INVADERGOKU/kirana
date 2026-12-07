@@ -31,8 +31,8 @@ CREATE TABLE IF NOT EXISTS products (
   barcode TEXT,
   sell_price NUMERIC(12, 2) NOT NULL DEFAULT 0,
   cost_price NUMERIC(12, 2) NOT NULL DEFAULT 0,
-  stock NUMERIC(12, 2) NOT NULL DEFAULT 0,
-  low_stock_threshold NUMERIC(12, 2) NOT NULL DEFAULT 5,
+  stock NUMERIC(12, 4) NOT NULL DEFAULT 0,
+  low_stock_threshold NUMERIC(12, 4) NOT NULL DEFAULT 5,
   default_supplier_id INTEGER REFERENCES suppliers(id) ON DELETE SET NULL,
   active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ DEFAULT NOW(),
@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS sale_items (
   sale_id INTEGER NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
   product_id INTEGER NOT NULL REFERENCES products(id),
   product_name TEXT NOT NULL,
-  qty NUMERIC(12, 2) NOT NULL,
+  qty NUMERIC(12, 4) NOT NULL,
   sell_price NUMERIC(12, 2) NOT NULL,
   cost_price NUMERIC(12, 2) NOT NULL
 );
@@ -78,7 +78,7 @@ CREATE TABLE IF NOT EXISTS purchase_items (
   purchase_id INTEGER NOT NULL REFERENCES purchases(id) ON DELETE CASCADE,
   product_id INTEGER NOT NULL REFERENCES products(id),
   product_name TEXT NOT NULL,
-  qty NUMERIC(12, 2) NOT NULL,
+  qty NUMERIC(12, 4) NOT NULL,
   cost_price NUMERIC(12, 2) NOT NULL
 );
 

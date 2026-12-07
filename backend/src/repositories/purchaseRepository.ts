@@ -1,4 +1,4 @@
-import { getDb } from '../db/connection';
+import { query, withTransaction } from '../db/connection';
 import { createError } from '../middleware/errorHandler';
 
 interface PurchaseItemInput {
@@ -9,14 +9,12 @@ interface PurchaseItemInput {
 
 const roundMoney = (n: number) => Math.round(n * 100) / 100;
 
-export function recordPurchase(
+export async function recordPurchase(
   items: PurchaseItemInput[],
   supplier_id?: number | null,
   notes?: string
 ) {
-  const db = getDb();
-
-  const tx = db.transaction(() => {
+  return withTransaction(async (client) => {
     if (!items.length) {
       throw createError('No items in purchase.');
     }
@@ -33,8 +31,11 @@ export function recordPurchase(
     }> = [];
 
     for (const item of items) {
-      const product = db.prepare('SELECT * FROM products WHERE id = ? AND active = 1').get(item.product_id) as
-        { id: number; name: string; stock: number } | undefined;
+      const prodRes = await client.query<{ id: number; name: string; stock: number }>(
+        'SELECT id, name, stock FROM products WHERE id = $1 AND active = TRUE',
+        [item.product_id]
+      );
+      const product = prodRes.rows[0];
 
       if (!product) {
         throw createError(`Product not found (ID: ${item.product_id}).`);
@@ -50,7 +51,7 @@ export function recordPurchase(
         throw createError(`Invalid price for ${product.name}.`);
       }
 
-      const oldStock = runningStock.get(product.id) ?? product.stock;
+      const oldStock = runningStock.get(product.id) ?? Number(product.stock);
       const newStock = Math.round((oldStock + qty) * 10000) / 10000;
       runningStock.set(product.id, newStock);
 
@@ -65,38 +66,34 @@ export function recordPurchase(
       });
     }
 
-    // Create purchase record
-    const purchaseResult = db.prepare(
-      'INSERT INTO purchases (supplier_id, notes, total) VALUES (?, ?, ?)'
-    ).run(supplier_id || null, notes?.trim() || null, total);
-
-    const purchaseId = purchaseResult.lastInsertRowid as number;
-
-    // Insert purchase items and increase stock
-    const insertItem = db.prepare(
-      `INSERT INTO purchase_items (purchase_id, product_id, product_name, qty, cost_price)
-       VALUES (?, ?, ?, ?, ?)`
+    const purchaseRes = await client.query<{ id: number }>(
+      'INSERT INTO purchases (supplier_id, notes, total) VALUES ($1, $2, $3) RETURNING id',
+      [supplier_id || null, notes?.trim() || null, total]
     );
-    const increaseStock = db.prepare(
-      `UPDATE products SET
-         stock = ROUND(stock + ?, 4),
-         cost_price = ?,
-         updated_at = CURRENT_TIMESTAMP
-       WHERE id = ?`
-    );
+    const purchaseId = purchaseRes.rows[0].id;
 
     for (const item of resolvedItems) {
-      insertItem.run(purchaseId, item.product_id, item.product_name, item.qty, item.cost_price);
-      increaseStock.run(item.qty, item.cost_price, item.product_id);
+      await client.query(
+        `INSERT INTO purchase_items (purchase_id, product_id, product_name, qty, cost_price)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [purchaseId, item.product_id, item.product_name, item.qty, item.cost_price]
+      );
+      await client.query(
+        `UPDATE products SET
+           stock = stock + $1,
+           cost_price = $2,
+           updated_at = NOW()
+         WHERE id = $3`,
+        [Math.round(item.qty * 10000) / 10000, item.cost_price, item.product_id]
+      );
     }
 
-    // Link products to supplier
     if (supplier_id) {
-      const linkProduct = db.prepare(
-        'INSERT OR IGNORE INTO supplier_products (supplier_id, product_id) VALUES (?, ?)'
-      );
       for (const item of resolvedItems) {
-        linkProduct.run(supplier_id, item.product_id);
+        await client.query(
+          'INSERT INTO supplier_products (supplier_id, product_id) VALUES ($1, $2) ON CONFLICT (supplier_id, product_id) DO NOTHING',
+          [supplier_id, item.product_id]
+        );
       }
     }
 
@@ -106,44 +103,59 @@ export function recordPurchase(
       items: resolvedItems,
     };
   });
-
-  return tx();
 }
 
-export function getPurchases(options: { limit?: number; supplier_id?: number } = {}) {
-  const db = getDb();
-  let query = `
+export async function getPurchases(options: { limit?: number; supplier_id?: number } = {}) {
+  let sql = `
     SELECT p.id, p.supplier_id, p.notes, p.total, p.created_at,
-           s.name as supplier_name
+           s.name AS supplier_name
     FROM purchases p
     LEFT JOIN suppliers s ON s.id = p.supplier_id
   `;
-  const params: (string | number)[] = [];
+  const params: unknown[] = [];
   const conditions: string[] = [];
 
   if (options.supplier_id) {
-    conditions.push('p.supplier_id = ?');
     params.push(options.supplier_id);
+    conditions.push(`p.supplier_id = $${params.length}`);
   }
   if (conditions.length) {
-    query += ' WHERE ' + conditions.join(' AND ');
+    sql += ' WHERE ' + conditions.join(' AND ');
   }
 
-  query += ' ORDER BY p.created_at DESC';
+  sql += ' ORDER BY p.created_at DESC, p.id DESC';
   if (options.limit) {
-    query += ' LIMIT ?';
     params.push(options.limit);
+    sql += ` LIMIT $${params.length}`;
   }
 
-  const purchases = db.prepare(query).all(...params) as Array<{
-    id: number; supplier_id: number | null; notes: string | null;
-    total: number; created_at: string; supplier_name: string | null;
-  }>;
+  const purchasesRes = await query<{
+    id: number;
+    supplier_id: number | null;
+    notes: string | null;
+    total: number;
+    created_at: string;
+    supplier_name: string | null;
+  }>(sql, params);
 
-  const getItems = db.prepare('SELECT * FROM purchase_items WHERE purchase_id = ?');
+  const purchases = purchasesRes.rows;
+  if (!purchases.length) return [];
+
+  const purchaseIds = purchases.map(p => p.id);
+  const itemsRes = await query<{ purchase_id: number }>(
+    'SELECT * FROM purchase_items WHERE purchase_id = ANY($1::int[]) ORDER BY id',
+    [purchaseIds]
+  );
+
+  const itemsByPurchase = new Map<number, typeof itemsRes.rows>();
+  for (const item of itemsRes.rows) {
+    const list = itemsByPurchase.get(item.purchase_id) || [];
+    list.push(item);
+    itemsByPurchase.set(item.purchase_id, list);
+  }
 
   return purchases.map(p => ({
     ...p,
-    items: getItems.all(p.id),
+    items: itemsByPurchase.get(p.id) || [],
   }));
 }

@@ -1,27 +1,35 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import {
-  getAllSuppliers, getSupplierById, createSupplier, updateSupplier,
-  deleteSupplier, getSupplierWithProducts, getAllSuppliersWithProducts,
+  createSupplier, updateSupplier, deleteSupplier,
+  getSupplierWithProducts, getAllSuppliersWithProducts,
   linkProductToSupplier, unlinkProductFromSupplier
 } from '../repositories/supplierRepository';
 
 const router = Router();
 
 // GET /api/suppliers
-router.get('/', (_req: Request, res: Response) => {
-  const withProducts = getAllSuppliersWithProducts();
-  res.json(withProducts);
+router.get('/', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const withProducts = await getAllSuppliersWithProducts();
+    res.json(withProducts);
+  } catch (err) {
+    next(err);
+  }
 });
 
 // GET /api/suppliers/:id
-router.get('/:id', (req: Request, res: Response) => {
-  const supplier = getSupplierWithProducts(Number(req.params.id));
-  if (!supplier) {
-    res.status(404).json({ error: 'Supplier not found.' });
-    return;
+router.get('/:id', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const supplier = await getSupplierWithProducts(Number(req.params.id));
+    if (!supplier) {
+      res.status(404).json({ error: 'Supplier not found.' });
+      return;
+    }
+    res.json(supplier);
+  } catch (err) {
+    next(err);
   }
-  res.json(supplier);
 });
 
 const SupplierSchema = z.object({
@@ -31,10 +39,10 @@ const SupplierSchema = z.object({
 });
 
 // POST /api/suppliers
-router.post('/', (req: Request, res: Response, next: NextFunction) => {
+router.post('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const data = SupplierSchema.parse(req.body);
-    const id = createSupplier(data);
+    const id = await createSupplier(data);
     res.status(201).json({ id, message: 'Supplier added.' });
   } catch (err) {
     next(err);
@@ -42,10 +50,10 @@ router.post('/', (req: Request, res: Response, next: NextFunction) => {
 });
 
 // PUT /api/suppliers/:id
-router.put('/:id', (req: Request, res: Response, next: NextFunction) => {
+router.put('/:id', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const data = SupplierSchema.parse(req.body);
-    updateSupplier(Number(req.params.id), data);
+    await updateSupplier(Number(req.params.id), data);
     res.json({ ok: true });
   } catch (err) {
     next(err);
@@ -53,16 +61,20 @@ router.put('/:id', (req: Request, res: Response, next: NextFunction) => {
 });
 
 // DELETE /api/suppliers/:id
-router.delete('/:id', (req: Request, res: Response) => {
-  deleteSupplier(Number(req.params.id));
-  res.json({ ok: true });
+router.delete('/:id', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    await deleteSupplier(Number(req.params.id));
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
 });
 
 // POST /api/suppliers/:id/products
-router.post('/:id/products', (req: Request, res: Response, next: NextFunction) => {
+router.post('/:id/products', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { product_id } = z.object({ product_id: z.number() }).parse(req.body);
-    linkProductToSupplier(Number(req.params.id), product_id);
+    await linkProductToSupplier(Number(req.params.id), product_id);
     res.json({ ok: true });
   } catch (err) {
     next(err);
@@ -70,9 +82,13 @@ router.post('/:id/products', (req: Request, res: Response, next: NextFunction) =
 });
 
 // DELETE /api/suppliers/:id/products/:productId
-router.delete('/:id/products/:productId', (req: Request, res: Response) => {
-  unlinkProductFromSupplier(Number(req.params.id), Number(req.params.productId));
-  res.json({ ok: true });
+router.delete('/:id/products/:productId', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    await unlinkProductFromSupplier(Number(req.params.id), Number(req.params.productId));
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
 });
 
 export default router;

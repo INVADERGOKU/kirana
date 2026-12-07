@@ -9,24 +9,36 @@ import {
 const router = Router();
 
 // GET /api/products
-router.get('/', (_req: Request, res: Response) => {
-  const products = getAllProducts();
-  res.json(products);
+router.get('/', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const products = await getAllProducts();
+    res.json(products);
+  } catch (err) {
+    next(err);
+  }
 });
 
 // GET /api/products/low-stock
-router.get('/low-stock', (_req: Request, res: Response) => {
-  res.json(getLowStockProducts());
+router.get('/low-stock', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.json(await getLowStockProducts());
+  } catch (err) {
+    next(err);
+  }
 });
 
 // GET /api/products/barcode/:code
-router.get('/barcode/:code', (req: Request, res: Response) => {
-  const product = getProductByBarcode(req.params.code);
-  if (!product) {
-    res.status(404).json({ error: 'Product not found for this barcode.' });
-    return;
+router.get('/barcode/:code', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const product = await getProductByBarcode(req.params.code);
+    if (!product) {
+      res.status(404).json({ error: 'Product not found for this barcode.' });
+      return;
+    }
+    res.json(product);
+  } catch (err) {
+    next(err);
   }
-  res.json(product);
 });
 
 function mapExternalCategory(tags: string[] = []): string {
@@ -142,19 +154,23 @@ async function lookupBarcodeOnline(code: string): Promise<OnlineLookupResult> {
 }
 
 // GET /api/products/lookup/:code (checks store DB first, then online databases without creating dummy rows)
-router.get('/lookup/:code', async (req: Request, res: Response) => {
-  const code = req.params.code.trim();
-  const existing = getProductByBarcode(code);
-  if (existing) {
-    res.json({ foundInStore: true, foundOnline: false, barcode: code, product: existing });
-    return;
+router.get('/lookup/:code', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const code = req.params.code.trim();
+    const existing = await getProductByBarcode(code);
+    if (existing) {
+      res.json({ foundInStore: true, foundOnline: false, barcode: code, product: existing });
+      return;
+    }
+    const online = await lookupBarcodeOnline(code);
+    res.json({
+      foundInStore: false,
+      barcode: code,
+      ...online,
+    });
+  } catch (err) {
+    next(err);
   }
-  const online = await lookupBarcodeOnline(code);
-  res.json({
-    foundInStore: false,
-    barcode: code,
-    ...online,
-  });
 });
 
 // POST /api/products/scan-add
@@ -163,7 +179,7 @@ router.post('/scan-add', async (req: Request, res: Response, next: NextFunction)
     const { barcode } = z.object({ barcode: z.string().min(1, 'Barcode is required') }).parse(req.body);
     const code = barcode.trim();
 
-    const existing = getProductByBarcode(code);
+    const existing = await getProductByBarcode(code);
     if (existing) {
       res.json({ created: false, foundOnline: false, product: existing });
       return;
@@ -171,7 +187,7 @@ router.post('/scan-add', async (req: Request, res: Response, next: NextFunction)
 
     const online = await lookupBarcodeOnline(code);
 
-    const id = createProduct({
+    const id = await createProduct({
       name: online.name || `Product ${code}`,
       category: online.category,
       brand: online.brand,
@@ -180,10 +196,10 @@ router.post('/scan-add', async (req: Request, res: Response, next: NextFunction)
       sell_price: online.sell_price ?? 0,
       cost_price: 0,
       stock: 0,
-      low_stock_threshold: getDefaultLowStockThreshold(),
+      low_stock_threshold: await getDefaultLowStockThreshold(),
     });
 
-    const createdProduct = getProductById(id);
+    const createdProduct = await getProductById(id);
     res.status(201).json({ created: true, foundOnline: online.foundOnline, product: createdProduct });
   } catch (err) {
     next(err);
@@ -191,13 +207,17 @@ router.post('/scan-add', async (req: Request, res: Response, next: NextFunction)
 });
 
 // GET /api/products/:id
-router.get('/:id', (req: Request, res: Response) => {
-  const product = getProductById(Number(req.params.id));
-  if (!product) {
-    res.status(404).json({ error: 'Product not found.' });
-    return;
+router.get('/:id', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const product = await getProductById(Number(req.params.id));
+    if (!product) {
+      res.status(404).json({ error: 'Product not found.' });
+      return;
+    }
+    res.json(product);
+  } catch (err) {
+    next(err);
   }
-  res.json(product);
 });
 
 const ProductSchema = z.object({
@@ -214,10 +234,10 @@ const ProductSchema = z.object({
 });
 
 // POST /api/products
-router.post('/', (req: Request, res: Response, next: NextFunction) => {
+router.post('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const data = ProductSchema.parse(req.body);
-    const id = createProduct(data);
+    const id = await createProduct(data);
     res.status(201).json({ id, message: 'Product added successfully.' });
   } catch (err) {
     next(err);
@@ -225,12 +245,12 @@ router.post('/', (req: Request, res: Response, next: NextFunction) => {
 });
 
 // PUT /api/products/:id
-router.put('/:id', (req: Request, res: Response, next: NextFunction) => {
+router.put('/:id', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const data = ProductSchema.parse(req.body);
-    updateProduct(Number(req.params.id), {
+    await updateProduct(Number(req.params.id), {
       ...data,
-      low_stock_threshold: data.low_stock_threshold ?? getDefaultLowStockThreshold(),
+      low_stock_threshold: data.low_stock_threshold ?? (await getDefaultLowStockThreshold()),
     });
     res.json({ ok: true, message: 'Product updated.' });
   } catch (err) {
@@ -239,10 +259,10 @@ router.put('/:id', (req: Request, res: Response, next: NextFunction) => {
 });
 
 // PATCH /api/products/:id/barcode
-router.patch('/:id/barcode', (req: Request, res: Response, next: NextFunction) => {
+router.patch('/:id/barcode', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { barcode } = z.object({ barcode: z.string().min(1, 'Barcode is required') }).parse(req.body);
-    const updated = setProductBarcode(Number(req.params.id), barcode);
+    const updated = await setProductBarcode(Number(req.params.id), barcode);
     res.json({ ok: true, product: updated });
   } catch (err) {
     next(err);
@@ -250,13 +270,17 @@ router.patch('/:id/barcode', (req: Request, res: Response, next: NextFunction) =
 });
 
 // DELETE /api/products/:id
-router.delete('/:id', (req: Request, res: Response) => {
-  deleteProduct(Number(req.params.id));
-  res.json({ ok: true, message: 'Product removed.' });
+router.delete('/:id', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    await deleteProduct(Number(req.params.id));
+    res.json({ ok: true, message: 'Product removed.' });
+  } catch (err) {
+    next(err);
+  }
 });
 
 // POST /api/products/bulk-import
-router.post('/bulk-import', (req: Request, res: Response, next: NextFunction) => {
+router.post('/bulk-import', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const BulkSchema = z.object({
       products: z.array(z.object({
@@ -272,7 +296,7 @@ router.post('/bulk-import', (req: Request, res: Response, next: NextFunction) =>
       }))
     });
     const { products } = BulkSchema.parse(req.body);
-    const count = bulkImportProducts(products);
+    const count = await bulkImportProducts(products);
     res.status(201).json({ count, message: `${count} products imported.` });
   } catch (err) {
     next(err);

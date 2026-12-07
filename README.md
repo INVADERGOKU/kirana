@@ -83,35 +83,32 @@ npm test
 
 ---
 
-## Production Deployment
+## Production Deployment (Vercel + PostgreSQL)
 
-1. **Build Frontend**:
-   ```bash
-   cd frontend
-   npm run build
-   ```
-2. **Build & Run Backend**:
-   ```bash
-   cd backend
-   npm run build
-   NODE_ENV=production PORT=3001 node dist/index.js
-   ```
-   In `NODE_ENV=production`, the Express server automatically serves the built `frontend/dist` static files.
-3. **PostgreSQL Migration**:
-   Use `database/migrations/001_initial_postgres.sql` to initialize your production PostgreSQL database.
+1. **Create a free PostgreSQL database** (e.g. [Neon](https://neon.tech) or [Supabase](https://supabase.com)) and copy its `DATABASE_URL` connection string.
+2. **Deploy to Vercel**:
+   - Import this GitHub repository in [Vercel](https://vercel.com/new) (keep root directory as `./`).
+   - `vercel.json` automatically builds `backend` + `frontend` and serves `/api/*` via `api/index.js`.
+   - Add environment variables in Vercel Project Settings:
+     - `DATABASE_URL` = your PostgreSQL connection string
+     - `STORE_TIMEZONE` = `Asia/Kolkata`
+     - `NODE_ENV` = `production`
+     - `FRONTEND_URL` = your `https://<app>.vercel.app` URL
+3. **First Boot**: The API automatically runs `migrations` and seeds 15 demo products and 3 suppliers if the database is empty (or run `database/migrations/001_initial_postgres.sql` manually).
 4. **Security Checklist**:
-   - Serve behind HTTPS (Nginx / Caddy / Cloudflare).
-   - Change the default Owner PIN (`1234`) immediately in Settings.
-   - Set `FRONTEND_URL` in `.env` to your production domain.
+   - Change the default Owner PIN (`1234`) immediately in **Settings → Owner PIN**.
+   - Set your real **Shop Name** in Settings and export CSV backups periodically via **Settings → Export CSV**.
 
 ---
 
-## Database Backups (SQLite)
-To back up the SQLite database safely while the server is running:
-```bash
-sqlite3 backend/kirana.db ".backup 'backup-$(date +%F).db'"
-```
-Or export your product catalog anytime from **Settings → Export CSV**.
+## Standalone Node Deployment (Optional)
+1. **Build Frontend & Backend**:
+   ```bash
+   cd frontend && npm run build
+   cd ../backend && npm run build
+   NODE_ENV=production PORT=3001 DATABASE_URL=postgresql://... node dist/index.js
+   ```
+   In `NODE_ENV=production` (outside Vercel), the Express server serves the built `frontend/dist` static files.
 
 ---
 
