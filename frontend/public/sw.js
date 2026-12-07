@@ -1,5 +1,5 @@
-const CACHE_NAME = 'kirana-v1';
-const APP_SHELL = ['/', '/index.html', '/manifest.json', '/favicon.svg'];
+const CACHE_NAME = 'kirana-v2';
+const APP_SHELL = ['/manifest.json', '/favicon.svg'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -21,14 +21,20 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
 
-  // Network-first for API requests, with cache fallback for GET /api/products
+  if (request.method !== 'GET' || url.origin !== self.location.origin) {
+    return;
+  }
+
+  // Network-first for API requests, with cache fallback only for successful GET /api/products
   if (url.pathname.startsWith('/api/')) {
-    if (request.method === 'GET' && url.pathname === '/api/products') {
+    if (url.pathname === '/api/products') {
       event.respondWith(
         fetch(request)
           .then((res) => {
-            const clone = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+            if (res.ok) {
+              const clone = res.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+            }
             return res;
           })
           .catch(() => caches.match(request))
@@ -37,8 +43,33 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first for app shell / static assets
+  // Network-first for HTML / navigation so new deployments are never stuck on stale index.html
+  if (request.mode === 'navigate' || url.pathname === '/' || url.pathname === '/index.html') {
+    event.respondWith(
+      fetch(request)
+        .then((res) => {
+          if (res.ok) {
+            const clone = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+          }
+          return res;
+        })
+        .catch(() => caches.match(request))
+    );
+    return;
+  }
+
+  // Cache-first for hashed static assets
   event.respondWith(
-    caches.match(request).then((cached) => cached || fetch(request))
+    caches.match(request).then((cached) =>
+      cached ||
+      fetch(request).then((res) => {
+        if (res.ok && url.pathname.startsWith('/assets/')) {
+          const clone = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+        }
+        return res;
+      })
+    )
   );
 });

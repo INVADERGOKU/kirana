@@ -20,9 +20,18 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
     ...options,
     headers,
   });
-  const data = await res.json();
+  const text = await res.text();
+  let data: any = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    if (!res.ok) {
+      throw new Error(`Server error (${res.status}). Please refresh or check deployment logs.`);
+    }
+    throw new Error('Unexpected response from server.');
+  }
   if (!res.ok) {
-    throw new Error(data.error || 'Something went wrong. Please try again.');
+    throw new Error(data.error || `Request failed (${res.status}). Please try again.`);
   }
   return data as T;
 }
