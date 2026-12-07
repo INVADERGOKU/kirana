@@ -22,7 +22,7 @@ dotenv.config();
 
 const app = express();
 const NODE_ENV = process.env.NODE_ENV || 'development';
-const FRONTEND_URL = process.env.FRONTEND_URL || 'https://localhost:5173';
+const FRONTEND_URL = process.env.FRONTEND_URL;
 
 // Required behind Vercel / reverse proxies for express-rate-limit
 app.set('trust proxy', 1);
@@ -33,7 +33,7 @@ app.use(helmet({
 }));
 
 app.use(cors({
-  origin: NODE_ENV === 'production' ? (FRONTEND_URL ? [FRONTEND_URL] : true) : true,
+  origin: NODE_ENV === 'production' && FRONTEND_URL ? [FRONTEND_URL] : true,
   credentials: true,
 }));
 
